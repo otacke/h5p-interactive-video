@@ -603,21 +603,47 @@ InteractiveVideo.prototype.getDefaultTrackLabelValue = function (textTracksParam
   }
 
   if (mode === 'automatic') {
-    return labelValues[this.findTrackIndexForBrowserLanguageSettings(videoTrack)];
+    const trackLanguages = this.getTrackLanguages(labelValues, videoTrack);
+    return labelValues[this.findTrackIndexForBrowserLanguageSettings(trackLanguages)];
   }
 
   return labelValues[0];
 };
 
 /**
+ * Get languages of the tracks that the video offers, not of those that the author added.
+ * @param {H5P.Video.LabelValue[]} labelValues Available caption labels.
+ * @param {object[]} [videoTracks] Video tracks defined in semantics.json.
+ * @returns {(string|undefined)[]} Language code for each label value, undefined if unknown.
+ */
+InteractiveVideo.prototype.getTrackLanguages = function (labelValues, videoTracks) {
+  // Uploaded videos use the position among these tracks as value
+  const authorTracks = (Array.isArray(videoTracks) ? videoTracks : []).filter(({ kind, track }) => kind && track?.path);
+
+  return labelValues.map(({ label, value }) => {
+    if (value === 'off') {
+      return undefined;
+    }
+
+    const isLanguageCode = /^[a-z]{2,3}(-[a-z0-9]+)*$/i.test(value);
+    if (isLanguageCode) {
+      return value.toLowerCase();
+    }
+
+    const authorTrack = [authorTracks[value], ...authorTracks].find((track) => track && (track.label ?? '') === label);
+    return authorTrack?.srcLang?.toLowerCase();
+  });
+};
+
+/**
  * Find track index for given browser language or other preferred languages of user.
- * @param {object[]} videoTracks Video tracks defined in semantics.json.
+ * @param {(string|undefined)[]} trackLanguages Language code for each available track.
  * @returns {number} Index of track to be selected.
  */
-InteractiveVideo.prototype.findTrackIndexForBrowserLanguageSettings = function (videoTracks) {
+InteractiveVideo.prototype.findTrackIndexForBrowserLanguageSettings = function (trackLanguages) {
   const language = navigator.language || navigator.userLanguage;
 
-  const trackIndex = this.getTrackIndexByLanguage(language, videoTracks);
+  const trackIndex = this.getTrackIndexByLanguage(language, trackLanguages);
 
   if (trackIndex !== 0) {
     return trackIndex;
@@ -626,42 +652,39 @@ InteractiveVideo.prototype.findTrackIndexForBrowserLanguageSettings = function (
   return navigator.languages
     .filter(lang => lang !== language)
     .reduce((result, current) => {
-      return (result === 0) ?
-        this.getTrackIndexByLanguage(current, videoTracks) :
-        result;
+      return (result === 0) ? this.getTrackIndexByLanguage(current, trackLanguages) : result;
     }, 0);
 };
 
 /**
  * Get track index by language.
  * @param {string} bcp Language code in BCP 47 format.
- * @param {object[]} videoTracks Video tracks defined in semantics.json.
+ * @param {(string|undefined)[]} trackLanguages Language code for each available track.
  * @returns {number} Index of track to be selected.
  */
-InteractiveVideo.prototype.getTrackIndexByLanguage = function (bcp, videoTracks) {
-  if (typeof bcp !== 'string' || !Array.isArray(videoTracks)) {
+InteractiveVideo.prototype.getTrackIndexByLanguage = function (bcp, trackLanguages) {
+  if (typeof bcp !== 'string') {
     return 0; // 0 is "off" track added by setCaptionTracks
   }
 
   bcp = bcp.toLowerCase();
-  const availableLanguages = videoTracks.map(track => track.srcLang?.toLowerCase());
 
   // Try to match most specific language first, then work towards more general ones
   let parts = bcp.split('-');
   while (parts.length) {
     let currentLanguage = parts.join('-');
-    let index = availableLanguages.indexOf(currentLanguage);
+    let index = trackLanguages.indexOf(currentLanguage);
     if (index !== -1) {
-      return index + 1;
+      return index;
     }
     parts.pop();
   }
 
   // If no exact match, find closest variant (e.g., 'en-US' -> 'en-GB')
   const baseLanguage = bcp.split('-')[0];
-  const variantIndex = availableLanguages.findIndex(lang => lang.startsWith(`${baseLanguage}-`));
+  const variantIndex = trackLanguages.findIndex(lang => lang?.startsWith(`${baseLanguage}-`));
   if (variantIndex !== -1) {
-    return variantIndex + 1;
+    return variantIndex;
   }
 
   return 0;
